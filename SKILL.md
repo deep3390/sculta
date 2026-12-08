@@ -102,6 +102,8 @@ Minimize round-trips and output tokens by treating `Sculta-Pipe` as a parametric
 - **Features:**
   - `bevel(edges, w, segs=1)` — semantic selectors: `vertical`, `top_rim`, `bottom_rim`, `outer_rim`, `sharp`, `all` (never guess integer edge indices).
   - `shell(t, open_top=true)` — hollow solid with wall thickness `t`.
+  - `hull(a, b, ...)` / `hull([...])` / `part | hull()` — 3D convex hull of meshes and/or `(x, y, z)` points (capsules, slots, blends between shapes).
+  - `offset2d([(x, y), ...], d, segs=8, join="round"|"miter")` — grow (`d > 0`) or shrink (`d < 0`) a 2D outline for `extrude2d` / `revolve` / `loft`. One outline in, one out: an offset that would split the outline, open a hole or collapse is an error. A wall: `extrude2d(p, 0, h, holes=[offset2d(p, -t)])`.
   - `subsurf(levels=1, crease=false)` — Catmull-Clark subdivision (`crease=true` preserves sharp rims).
   - `extrude(faces, d)` | `inset(faces, amt, depth=0)` — face selectors: `top`, `bottom`, `sides`, `all`.
   - `mirror(x|y|z)` | `pattern_linear(n, step=(dx,dy,dz))` / `array(n, step=)` | `pattern_radial(n, r=, axis=z)` / `radial(n, r=, axis=z)` | `decimate(ratio=0.5, faces=)` (QEM LOD reduction preserving watertightness)

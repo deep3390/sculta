@@ -480,6 +480,8 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "abs" | "deg" | "rad" => 1,
         "atan2" => 2,
         "floor" | "ceil" | "round" => 1,
+        "offset2d" => 3,
+        "hull" => 64,
         "pow" | "rand" => 2,
         "clamp" => 3,
         "bezier" => 2,
@@ -518,6 +520,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
     Some(match op_name {
         "add" | "union" | "cut" | "sub" | "diff" | "intersect" => 1,
         "bevel" => 3,
+        "hull" => 0,
         "shell" | "extrude" | "subsurf" | "subdiv" => 2,
         "inset" => 3,
         "move" | "translate" | "rot" | "rotate" | "scale" => 3,
@@ -567,11 +570,11 @@ const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
-    "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand",
+    "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "hull", "offset2d",
 ];
 
 const PIPE_OP_NAMES: &[&str] = &[
-    "add", "union", "cut", "sub", "diff", "intersect", "bevel", "shell", "extrude", "inset", "subsurf",
+    "add", "union", "cut", "sub", "diff", "intersect", "bevel", "hull", "shell", "extrude", "inset", "subsurf",
     "subdiv", "move", "translate", "rot", "rotate", "scale", "align_z0", "align", "on", "place_on", "mat", "material",
     "color", "mirror", "pattern_linear", "array", "pattern_radial", "radial", "decimate", "lod", "smooth", "flat",
     "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group",
@@ -644,6 +647,8 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "abs" | "deg" | "rad" => &["x"],
         "atan2" => &["y", "x"],
         "floor" | "ceil" | "round" => &["x"],
+        "hull" => &["parts", "points"],
+        "offset2d" => &["points", "pts", "d", "dist", "segs", "segments", "join"],
         "min" | "max" => &[],
         "clamp" => &["x", "lo", "hi"],
         "pow" => &["base", "exp"],
@@ -687,6 +692,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
     Some(match op_name {
         "add" | "union" | "cut" | "sub" | "diff" | "intersect" => &["other", "at"],
         "bevel" => &["edges", "w", "width", "r", "radius", "segs", "segments"],
+        "hull" => &[],
         "shell" => &["t", "thickness", "wall", "open_top"],
         "extrude" => &["faces", "dist", "d"],
         "inset" => &["faces", "amt", "amount", "depth"],
@@ -765,6 +771,13 @@ struct Parser<'a> {
 #[inline]
 fn is_boolean_op(name: &str) -> bool {
     matches!(name, "add" | "union" | "cut" | "sub" | "diff" | "intersect")
+}
+
+/// Ops whose mesh operands are consumed into the result (booleans, and `hull`), so lint does not report the
+/// operands as clashing with it.
+#[inline]
+fn consumes_operands(name: &str) -> bool {
+    is_boolean_op(name) || name == "hull"
 }
 
 #[inline]
@@ -1134,7 +1147,7 @@ impl<'a> Parser<'a> {
                     Tok::Ident(s) => s,
                     other => return Err(format!("line {line}: expected op name after '|', got {}", other.describe())),
                 };
-                let is_bool = is_boolean_op(&op_name);
+                let is_bool = consumes_operands(&op_name);
                 if is_inplace_refinement_op(&op_name) {
                     used_refine_op = true;
                 }
@@ -1262,7 +1275,7 @@ impl<'a> Parser<'a> {
             }
             Tok::Ident(id) => {
                 if matches!(self.peek(), Tok::LParen) {
-                    let is_bool = is_boolean_op(&id);
+                    let is_bool = consumes_operands(&id);
                     if is_bool {
                         self.bool_read_depth += 1;
                     }
@@ -1670,6 +1683,60 @@ impl<'a> Parser<'a> {
                 return Ok(Val::Num(check_finite(y.atan2(x), "atan2")?));
             }
             "abs" => return Ok(Val::Num(get_num(0, "x", None)?.abs())),
+            "hull" => {
+                // hull(a, b, ...) / hull([...]): meshes contribute their vertices, (x, y, z) tuples are points
+                fn collect(v: &Val, out: &mut Vec<Vec3>, depth: usize, ctx: &str) -> Result<(), String> {
+                    match v {
+                        Val::Mesh(m) => {
+                            let mut used = vec![false; m.verts.len()];
+                            for f in &m.faces {
+                                for &vi in f.verts.iter() {
+                                    used[vi] = true;
+                                }
+                            }
+                            out.extend(m.verts.iter().zip(used).filter(|(_, u)| *u).map(|(p, _)| *p));
+                            Ok(())
+                        }
+                        Val::List(items) if items.len() == 3 && items.iter().all(|x| matches!(x, Val::Num(_))) => {
+                            out.push(v.as_vec3(ctx)?);
+                            Ok(())
+                        }
+                        Val::List(items) if depth < 8 => {
+                            for x in items {
+                                collect(x, out, depth + 1, ctx)?;
+                            }
+                            Ok(())
+                        }
+                        _ => Err(format!("{ctx}: expected meshes and/or (x, y, z) points")),
+                    }
+                }
+                let mut pts = Vec::new();
+                for v in pos.iter().chain(kw.get("parts")).chain(kw.get("points")) {
+                    collect(v, &mut pts, 0, &ctx)?;
+                }
+                let op_id = self.scene.next_op();
+                let m = sculta_core::hull::convex_hull(&pts, op_id).map_err(|e| format!("{ctx}: {e}"))?;
+                return Ok(Val::Mesh(m));
+            }
+            "offset2d" => {
+                let poly = kw
+                    .get("points")
+                    .or_else(|| kw.get("pts"))
+                    .or_else(|| pos.first())
+                    .ok_or(format!("{ctx}: missing polygon points"))?
+                    .as_vec2_list(&ctx)?;
+                let d = get_num_any(1, &["d", "dist"], None)?;
+                let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(8.0))?, &ctx)?;
+                warn_if_clamped(self.scene, "offset2d", "segs", segs, 1, 64);
+                let miter = match kw.get("join") {
+                    None => false,
+                    Some(Val::Str(j)) if j == "round" => false,
+                    Some(Val::Str(j)) if j == "miter" => true,
+                    Some(_) => return Err(format!("{ctx}: join must be \"round\" or \"miter\"")),
+                };
+                let out = sculta_core::offset2d::offset_polygon(&poly, d, segs, miter).map_err(|e| format!("{ctx}: {e}"))?;
+                return Ok(Val::List(out.into_iter().map(|(x, y)| Val::List(vec![Val::Num(x), Val::Num(y)])).collect()));
+            }
             "deg" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.to_degrees(), "deg")?)),
             "rad" => return Ok(Val::Num(get_num(0, "x", None)?.to_radians())),
             "floor" | "ceil" | "round" => {
@@ -2488,6 +2555,16 @@ impl<'a> Parser<'a> {
                         .map_err(|e| format!("{ctx}: {e}"))?;
                 }
                 Ok(mesh)
+            }
+            "hull" => {
+                let mut used = vec![false; mesh.verts.len()];
+                for f in &mesh.faces {
+                    for &vi in f.verts.iter() {
+                        used[vi] = true;
+                    }
+                }
+                let pts: Vec<Vec3> = mesh.verts.iter().zip(used).filter(|(_, u)| *u).map(|(p, _)| *p).collect();
+                sculta_core::hull::convex_hull(&pts, op_id).map_err(|e| format!("{ctx}: {e}"))
             }
             "bevel" => {
                 let sel_s = kw.get("edges").or_else(|| pos.first()).ok_or(format!("{ctx}: missing edges selector"))?.as_str(&ctx)?;
