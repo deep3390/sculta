@@ -6,12 +6,19 @@ stmt       ::= def-stmt | ident ws "=" ws expr | expr
 def-stmt   ::= "def" [ \t]+ ident ws "(" ws-nl param-list? ws-nl ")" ws "=" ws expr
 param-list ::= param (ws-nl "," ws-nl param)* (ws-nl ",")?
 param      ::= ident (ws "=" ws expr)?
-expr       ::= add-expr (ws-nl "|" ws pipe-call)*
+expr       ::= or-expr ([ \t]+ "if" [ \t]+ or-expr [ \t]+ "else" [ \t]+ expr)?
+or-expr    ::= and-expr ([ \t]+ "or" [ \t]+ and-expr)*
+and-expr   ::= not-expr ([ \t]+ "and" [ \t]+ not-expr)*
+not-expr   ::= "not" [ \t]+ not-expr | cmp-expr
+cmp-expr   ::= pipe-expr (ws cmp-op ws pipe-expr)*
+cmp-op     ::= "<=" | ">=" | "==" | "!=" | "<" | ">"
+pipe-expr  ::= add-expr (ws-nl "|" ws pipe-call)*
 pipe-call  ::= pipe-op "(" ws-nl arg-list? ws-nl ")"
 
 add-expr   ::= mul-expr (ws ("+" | "-") ws mul-expr)*
 mul-expr   ::= unary-expr (ws ("*" | "/" | "%") ws unary-expr)*
-unary-expr ::= ("+" | "-") ws unary-expr | atom
+unary-expr ::= ("+" | "-") ws unary-expr | postfix
+postfix    ::= atom ("[" ws-nl expr ws-nl "]")*
 
 atom       ::= call
              | tuple-or-paren
@@ -26,11 +33,14 @@ arg        ::= (ident ws "=" ws)? expr
 
 tuple-or-paren ::= "(" ws-nl (expr (ws-nl "," ws-nl expr)* (ws-nl ",")?)? ws-nl ")"
 list-lit       ::= "[" ws-nl (list-comp | expr (ws-nl "," ws-nl expr)* (ws-nl ",")?)? ws-nl "]"
-list-comp      ::= expr [ \t\r\n]+ "for" [ \t\r\n]+ ident [ \t\r\n]+ "in" [ \t\r\n]+ "range" "(" ws-nl range-args ws-nl ")"
+list-comp      ::= expr comp-clause+
+for-target     ::= ident (ws "," ws ident)* | "(" ws ident (ws "," ws ident)* ws ")"
+comp-clause    ::= [ \t\r\n]+ "for" [ \t\r\n]+ for-target [ \t\r\n]+ "in" [ \t\r\n]+ ("range" "(" ws-nl range-args ws-nl ")" | or-expr) comp-if*
+comp-if        ::= [ \t\r\n]+ "if" [ \t\r\n]+ or-expr
 range-args     ::= expr (ws-nl "," ws-nl expr (ws-nl "," ws-nl expr)?)?
 
 pipe-op    ::= "add" | "union" | "cut" | "sub" | "diff" | "intersect"
-             | "bevel" | "shell" | "extrude" | "inset" | "subsurf" | "subdiv"
+             | "bevel" | "fillet" | "chamfer" | "shell" | "extrude" | "inset" | "subsurf" | "subdiv"
              | "move" | "translate" | "rot" | "rotate" | "scale"
              | "align_z0" | "align" | "on" | "place_on" | "mirror"
              | "pattern_linear" | "pattern_radial" | "array" | "radial"

@@ -115,9 +115,13 @@ fn pipe_valid_deform_argument_forms_still_shape_the_part() {
 
 #[test]
 fn pipe_rejects_a_second_expression_on_the_same_line() {
+    // local-fixes: `[i]` after a value is now list indexing, so `p(30)[2]` / `(1, 2, 3)[2]` are valid
+    // (covered in tests/local_fixes.rs); indexing a number or a mesh is still a one-line error.
+    for src in ["x = 5 [2]", "d = box(1,1,1) [2]"] {
+        let e = pipe_err(src);
+        assert!(e.contains("only lists can be indexed") && e.lines().count() == 1, "{src:?} -> {e}");
+    }
     for (src, tok) in [
-        ("x = 5 [2]", "'['"),
-        ("def p(a) = (a, 0, 1)\nz = p(30)[2]", "'['"),
         ("a = box(1,1,1) box(2,2,2)", "identifier 'box'"),
         ("box(1,1,1) sphere(1)", "identifier 'sphere'"),
     ] {
@@ -125,8 +129,8 @@ fn pipe_rejects_a_second_expression_on_the_same_line() {
         assert!(e.contains("unexpected") && e.contains(tok) && e.contains("end of statement"), "{src:?} -> {e}");
         assert!(e.lines().count() == 1, "one-line message expected: {e}");
     }
-    let e = pipe_err("a = box(1,1,1)\nz = (1, 2, 3)[2]");
-    assert!(e.starts_with("line 2:"), "{e}");
+    let e = pipe_err("a = box(1,1,1)\nz = (1, 2, 3)[3]");
+    assert!(e.starts_with("line 2:") && e.contains("out of range"), "{e}");
 
     // A newline or ';' still separates statements, and a rejected line rolls back.
     let mut s = Scene::new();
